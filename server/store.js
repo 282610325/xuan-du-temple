@@ -5,11 +5,13 @@ import crypto from 'node:crypto'
 const DATA_DIR = path.resolve(process.env.DATA_DIR || 'data')
 const USERS_FILE = path.join(DATA_DIR, 'users.json')
 const READINGS_DIR = path.join(DATA_DIR, 'readings')
+const ORDERS_DIR = path.join(DATA_DIR, 'orders')
 
 ensureDirs()
 
 function ensureDirs() {
   fs.mkdirSync(READINGS_DIR, { recursive: true })
+  fs.mkdirSync(ORDERS_DIR, { recursive: true })
   if (!fs.existsSync(USERS_FILE)) writeJsonAtomic(USERS_FILE, { users: {} })
 }
 
@@ -87,4 +89,14 @@ export function listReadings(uid) {
     }
   }
   return rows.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+}
+
+export function saveOrder(order) {
+  writeJsonAtomic(path.join(ORDERS_DIR, `${order.id}.json`), order)
+  return order
+}
+
+export function getOrder(id) {
+  if (!id || !/^XT[0-9a-f]{30}$/i.test(id)) return null
+  return readJson(path.join(ORDERS_DIR, `${id}.json`), null)
 }

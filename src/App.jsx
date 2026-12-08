@@ -5,14 +5,16 @@ import HUD from './components/HUD.jsx'
 import ChatPanel from './components/ChatPanel.jsx'
 import HistoryPanel from './components/HistoryPanel.jsx'
 import ResultPage from './components/ResultPage.jsx'
+import ShopPanel from './components/ShopPanel.jsx'
 import useTemple from './hooks/useTemple.js'
 import { clearUid, getStoredUid, loadProfile } from './api.js'
-import { AGENT_POSITIONS } from './config.js'
+import { AGENT_POSITIONS, ATTENDANT } from './config.js'
 
 function TemplePage({ user, llm, onReset }) {
   const temple = useTemple(user, llm)
   const [nearAgent, setNearAgent] = useState(null)
   const [panelAgent, setPanelAgent] = useState(null)
+  const [shopOpen, setShopOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const joystick = useRef({ x: 0, y: 0 })
 
@@ -35,6 +37,11 @@ function TemplePage({ user, llm, onReset }) {
 
   const openAgent = (agentId) => {
     if (!agentId) return
+    if (agentId === ATTENDANT.id) {
+      setShopOpen(true)
+      return
+    }
+    setShopOpen(false)
     if (temple.reading?.agent === agentId || temple.mine[agentId]) {
       setPanelAgent(agentId)
       return
@@ -65,6 +72,7 @@ function TemplePage({ user, llm, onReset }) {
         connected={temple.connected}
         llm={temple.llm}
         mine={temple.mine}
+        incense={temple.incense}
         nearAgent={nearAgent}
         panelAgent={panelAgent}
         joystick={joystick}
@@ -97,6 +105,15 @@ function TemplePage({ user, llm, onReset }) {
         onClose={() => setHistoryOpen(false)}
         onOpenReading={(id) => window.open(`/reading/${id}`, '_blank', 'noopener')}
       />
+
+      {shopOpen && (
+        <ShopPanel
+          uid={user.id}
+          incense={temple.incense}
+          onClose={() => setShopOpen(false)}
+          onBalance={temple.setIncense}
+        />
+      )}
 
       {temple.fatal && (
         <div className="fatal-mask">

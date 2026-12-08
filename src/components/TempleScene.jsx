@@ -3,7 +3,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import * as THREE from 'three'
 import Temple from './Temple.jsx'
 import Avatar from './Avatar.jsx'
-import { AGENT_POSITIONS, spawnFor } from '../config.js'
+import { AGENT_POSITIONS, ATTENDANT, spawnFor } from '../config.js'
 
 const SPEED = 4.6
 const APPROACH_OFFSET = 3.9
@@ -127,6 +127,10 @@ function SceneContent({
   }, [gl])
 
   const approach = (agentId) => {
+    if (agentId === ATTENDANT.id) {
+      target.current = new THREE.Vector3(ATTENDANT.x, 0, ATTENDANT.z + 2.2)
+      return
+    }
     const agent = AGENT_POSITIONS[agentId]
     if (!agent) return
     target.current = new THREE.Vector3(agent.x, 0, agent.z + APPROACH_OFFSET)
@@ -134,6 +138,12 @@ function SceneContent({
 
   const handleAgentClick = (agentId) => {
     if (dragMoved.current) return
+    if (agentId === ATTENDANT.id) {
+      const d = Math.hypot(position.current.x - ATTENDANT.x, position.current.z - ATTENDANT.z)
+      if (d <= 3.4) onRequestAgent(agentId)
+      else approach(agentId)
+      return
+    }
     const agent = AGENT_POSITIONS[agentId]
     if (!agent) return
     const d = Math.hypot(position.current.x - agent.x, position.current.z - agent.z)
@@ -206,6 +216,17 @@ function SceneContent({
       }
     }
     {
+      const cx = ATTENDANT.x
+      const cz = 4.9
+      const dx = position.current.x - cx
+      const dz = position.current.z - cz
+      const dist = Math.hypot(dx, dz)
+      if (dist < 1.75 && dist > 0.001) {
+        position.current.x = cx + (dx / dist) * 1.75
+        position.current.z = cz + (dz / dist) * 1.75
+      }
+    }
+    {
       const dx = position.current.x
       const dz = position.current.z - 2
       const dist = Math.hypot(dx, dz)
@@ -243,7 +264,7 @@ function SceneContent({
     camera.position.lerp(desiredCam, 1 - Math.exp(-7 * dt))
     camera.lookAt(position.current.x, 1.45, position.current.z)
 
-    // 最近可交互灵官
+    // 最近可交互对象
     let near = null
     let best = Infinity
     for (const agent of Object.values(AGENT_POSITIONS)) {
@@ -251,6 +272,12 @@ function SceneContent({
       if (d < best && d <= 4.2) {
         best = d
         near = agent.id
+      }
+    }
+    {
+      const d = Math.hypot(position.current.x - ATTENDANT.x, position.current.z - ATTENDANT.z)
+      if (d < best && d <= 3.2) {
+        near = ATTENDANT.id
       }
     }
     if (near !== nearRef.current) {

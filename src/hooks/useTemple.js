@@ -12,6 +12,7 @@ export default function useTemple(user, initialLlm) {
   const [streamText, setStreamText] = useState('')
   const [streaming, setStreaming] = useState(false)
   const [llm, setLlm] = useState(initialLlm || null)
+  const [incense, setIncense] = useState(user.incense || 0)
   const [toast, setToast] = useState(null)
   const [fatal, setFatal] = useState('')
 
@@ -29,6 +30,10 @@ export default function useTemple(user, initialLlm) {
     socket.on('welcome', (data) => {
       setAgents(data.agents || {})
       setLlm(data.llm || null)
+      if (typeof data.incense === 'number') setIncense(data.incense)
+    })
+    socket.on('incense:update', (data) => {
+      if (typeof data?.incense === 'number') setIncense(data.incense)
     })
     socket.on('players', (list) => setPlayers(list || []))
     socket.on('agents:state', (state) => setAgents(state || {}))
@@ -138,6 +143,8 @@ export default function useTemple(user, initialLlm) {
     streamText,
     streaming,
     llm,
+    incense,
+    setIncense,
     toast,
     fatal,
     panelAgent,

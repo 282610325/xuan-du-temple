@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { AGENT_POSITIONS } from '../config.js'
+import { AGENT_POSITIONS, ATTENDANT } from '../config.js'
 
 function Joystick({ stick }) {
   const base = useRef(null)
@@ -53,6 +53,7 @@ export default function HUD({
   connected,
   llm,
   mine,
+  incense,
   nearAgent,
   panelAgent,
   onOpenAgent,
@@ -62,7 +63,12 @@ export default function HUD({
   toast,
 }) {
   const [confirmReset, setConfirmReset] = useState(false)
-  const near = nearAgent ? AGENT_POSITIONS[nearAgent] : null
+  const near =
+    nearAgent === ATTENDANT.id
+      ? ATTENDANT
+      : nearAgent
+        ? AGENT_POSITIONS[nearAgent]
+        : null
 
   const queueChip = Object.entries(mine).find(([, value]) => value?.status === 'queued')
   const servingChip = Object.entries(mine).find(([, value]) => value?.status === 'serving')
@@ -84,6 +90,10 @@ export default function HUD({
         </div>
 
         <div className="hud-actions">
+          <div className="incense-pill" title="已添香火">
+            <span>香</span>
+            香火 <b>{incense ?? 0}</b> 根
+          </div>
           <div className={`online-pill ${connected ? 'on' : ''}`}>
             <i />
             {connected ? `${online} 人在殿中` : '正在连接…'}
@@ -135,14 +145,26 @@ export default function HUD({
             disabled={!near}
             onClick={() => near && onOpenAgent(near.id)}
           >
-            {near ? `向${near.name}问卦` : '走近灵官'}
+            {near
+              ? near.id === ATTENDANT.id
+                ? `找${near.name}添香火`
+                : `向${near.name}问卦`
+              : '走近看看'}
           </button>
         </div>
 
         {near && panelAgent === null && (
           <button className="near-prompt" onClick={() => onOpenAgent(near.id)}>
             <span className="key">E</span>
-            向 <b>{near.name}</b> 问卦
+            {near.id === ATTENDANT.id ? (
+              <>
+                找 <b>{near.name}</b> 添香火
+              </>
+            ) : (
+              <>
+                向 <b>{near.name}</b> 问卦
+              </>
+            )}
             <em>{near.hint}</em>
           </button>
         )}

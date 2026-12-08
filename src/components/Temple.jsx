@@ -3,7 +3,7 @@ import { Html, Stars } from '@react-three/drei'
 import { useFrame } from '@react-three/fiber'
 import * as THREE from 'three'
 import Avatar from './Avatar.jsx'
-import { AGENT_POSITIONS } from '../config.js'
+import { AGENT_POSITIONS, ATTENDANT } from '../config.js'
 
 const WOOD = '#5c2725'
 const WOOD_DARK = '#3d1a1c'
@@ -386,8 +386,89 @@ function Shrine({ agent, state, mine, onClick }) {
   )
 }
 
-function Backdrop() {
+function Attendant({ onClick }) {
+  const x = ATTENDANT.x
   return (
+    <group>
+      <group
+        onClick={(e) => {
+          e.stopPropagation()
+          onClick()
+        }}
+      >
+        {/* 香案 */}
+        <mesh position={[x, 0.5, 4.15]}>
+          <boxGeometry args={[2.4, 1.0, 1.2]} />
+          <meshStandardMaterial color={WOOD_DARK} roughness={0.85} />
+        </mesh>
+        <mesh position={[x, 1.04, 4.15]}>
+          <boxGeometry args={[2.62, 0.1, 1.4]} />
+          <meshStandardMaterial color={GOLD} metalness={0.55} roughness={0.4} />
+        </mesh>
+        {/* 香捆 */}
+        {[-0.7, 0, 0.7].map((dx) => (
+          <group key={dx} position={[x + dx, 1.4, 4.15]}>
+            {[-0.06, -0.02, 0.02, 0.06].map((z, i) => (
+              <mesh key={i} position={[0, i * 0.02, z]} rotation={[0.06, 0, 0]}>
+                <cylinderGeometry args={[0.018, 0.018, 0.68, 5]} />
+                <meshStandardMaterial color="#b97a4a" roughness={0.9} />
+              </mesh>
+            ))}
+            <mesh position={[0, 0.34, 0]}>
+              <sphereGeometry args={[0.035, 8, 8]} />
+              <meshStandardMaterial color="#ffb35e" emissive="#ff7b2e" emissiveIntensity={1.2} />
+            </mesh>
+          </group>
+        ))}
+        {/* 铜炉 */}
+        <mesh position={[x - 0.92, 1.14, 3.78]}>
+          <cylinderGeometry args={[0.22, 0.16, 0.2, 14]} />
+          <meshStandardMaterial color="#6b4a2b" metalness={0.5} roughness={0.5} />
+        </mesh>
+        <mesh position={[x - 0.92, 1.36, 3.78]}>
+          <sphereGeometry args={[0.035, 8, 8]} />
+          <meshStandardMaterial color="#ffcf8a" emissive="#ff8a3c" emissiveIntensity={1.6} />
+        </mesh>
+
+        {/* 小道童 */}
+        <mesh position={[x - 1.72, 0.17, 4.75]}>
+          <boxGeometry args={[1.2, 0.34, 1.0]} />
+          <meshStandardMaterial color="#3a3029" roughness={0.9} />
+        </mesh>
+        <group position={[x - 1.72, 0.34, 4.75]}>
+          <group scale={0.66}>
+            <Avatar
+              avatar={{
+                robe: ATTENDANT.color,
+                skin: '#f0c9a4',
+                hair: '#1d1a22',
+                hairStyle: 1,
+              }}
+              name={ATTENDANT.name}
+              moving={false}
+              showName={false}
+            />
+          </group>
+        </group>
+      </group>
+
+      <Html position={[x, 2.15, 5.65]} center distanceFactor={11} zIndexRange={[30, 0]}>
+        <div className="attendant-plaque">
+          <strong>添香火</strong>
+          <span>小道童 · 一元一根</span>
+        </div>
+      </Html>
+
+      <pointLight color={ATTENDANT.accent} intensity={16} distance={9} position={[x, 2.2, 4.6]} />
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[x, 0.035, 4.9]}>
+        <ringGeometry args={[1.25, 1.32, 40]} />
+        <meshBasicMaterial color={ATTENDANT.accent} transparent opacity={0.35} side={2} />
+      </mesh>
+    </group>
+  )
+}
+
+function Backdrop() {  return (
     <mesh>
       <sphereGeometry args={[130, 32, 24]} />
       <shaderMaterial
@@ -527,6 +608,8 @@ export default function Temple({ agents, mine, onFloorClick, onAgentClick }) {
           onClick={onAgentClick}
         />
       ))}
+
+      <Attendant onClick={() => onAgentClick(ATTENDANT.id)} />
 
       <ambientLight intensity={0.52} color="#c3cfee" />
       <hemisphereLight args={['#46527a', '#2b201b', 0.85]} />

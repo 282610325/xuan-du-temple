@@ -25,6 +25,18 @@ export const AGENT_POSITIONS = {
   },
 }
 
+export const ATTENDANT = {
+  id: 'xianghuo',
+  name: '小道童',
+  subtitle: '添香火',
+  x: 8.5,
+  z: 5.2,
+  color: '#d98a4a',
+  accent: '#ffc27a',
+  intro: '香火随心，一元一根。添几炷，给殿里续点灯。',
+  hint: '一元一根 · 随心添香',
+}
+
 export function spawnFor(id = '') {
   let hash = 0
   for (const ch of String(id)) hash = (hash * 31 + ch.codePointAt(0)) >>> 0

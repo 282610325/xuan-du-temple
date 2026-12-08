@@ -8,11 +8,26 @@ import { Server } from 'socket.io'
 import {
   createUser,
   getUser,
+  updateUser,
   dataPath,
   saveReading,
   getReading,
   listReadings,
+  saveOrder,
+  getOrder,
 } from './store.js'
+import {
+  paymentStatus,
+  createPayment,
+  queryPayment,
+  makeQrImage,
+  verifyAlipayNotify,
+  verifyWechatNotify,
+  mockEnabled,
+  alipayReady,
+  wechatReady,
+  INCENSE_PRICE_FEN,
+} from './payments.js'
 import {
   AGENTS,
   buildMessages,
@@ -34,7 +49,23 @@ const app = express()
 const server = http.createServer(app)
 const io = new Server(server, { cors: { origin: true }, maxHttpBufferSize: 1e6 })
 
-app.use(express.json({ limit: '128kb' }))
+app.use(
+  express.json({
+    limit: '128kb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf
+    },
+  }),
+)
+app.use(
+  express.urlencoded({
+    extended: false,
+    limit: '128kb',
+    verify: (req, _res, buf) => {
+      req.rawBody = buf
+    },
+  }),
+)
 
 const SPAWN = { x: 0, z: 9, ry: Math.PI }
 const BOUNDS = { minX: -20, maxX: 20, minZ: -18, maxZ: 17 }
@@ -55,6 +86,7 @@ function publicUser(user) {
     birthTime: user.birthTime,
     isLeapMonth: user.isLeapMonth,
     avatar: user.avatar,
+    incense: user.incense || 0,
     createdAt: user.createdAt,
     chartReady: Boolean(user.chartPath),
   }
@@ -182,6 +214,258 @@ app.get('/api/readings/:id', (req, res) => {
   const reading = getReading(req.params.id)
   if (!reading || !reading.question) return res.status(404).json({ error: '找不到这封卦书' })
   res.json({ reading: publicReading(reading) })
+})
+
+/* ------------------------------ 香火与支付 ------------------------------ */
+
+const orderQuerying = new Set()
+const orderLastQuery = new Map()
+const lastOrderAt = new Map()
+
+function publicOrder(order) {
+  if (!order) return null
+  return {
+    id: order.id,
+    provider: order.provider,
+    count: order.count,
+    amountFen: order.amountFen,
+    status: order.status,
+    mode: order.mode,
+    mock: order.mode === 'mock',
+    qrImage: order.status === 'pending' ? order.qrImage || null : null,
+    error: order.error || null,
+    createdAt: order.createdAt,
+    expiresAt: order.expiresAt,
+    paidAt: order.paidAt || null,
+  }
+}
+
+/** 只有服务端确认支付成功后才会调用；同步写入，避免重复加香。 */
+function settleOrder(order, info = {}) {
+  if (!order) return null
+  const current = getOrder(order.id) || order
+  if (current.status === 'paid') return current
+  if (current.status === 'failed') return current
+
+  if (current.mode !== 'mock') {
+    if (!Number.isFinite(info.amountFen) || info.amountFen !== current.amountFen) {
+      const failed = {
+        ...current,
+        status: 'failed',
+        error: `amount_mismatch:${info.amountFen}`,
+      }
+      saveOrder(failed)
+      console.error(`[payment] 订单 ${current.id} 金额不匹配，拒绝入账`)
+      return failed
+    }
+  }
+
+  const user = getUser(current.uid)
+  if (!user) {
+    const failed = { ...current, status: 'failed', error: 'user_missing' }
+    saveOrder(failed)
+    return failed
+  }
+
+  const incense = (user.incense || 0) + current.count
+  updateUser(current.uid, { incense })
+  const paid = {
+    ...current,
+    status: 'paid',
+    paidAt: new Date().toISOString(),
+    transactionId: info.transactionId || current.transactionId || null,
+    error: null,
+  }
+  saveOrder(paid)
+  io.to(`u:${current.uid}`).emit('incense:update', {
+    incense,
+    added: current.count,
+    orderId: current.id,
+  })
+  console.log(`[payment] 订单 ${current.id} 已入账：香火 +${current.count}`)
+  return paid
+}
+
+/** 轮询时主动查单，避免依赖公网回调。 */
+async function refreshOrder(order) {
+  if (!order || order.status !== 'pending' || order.mode === 'mock') return order
+  if (orderQuerying.has(order.id)) return order
+  const last = orderLastQuery.get(order.id) || 0
+  if (Date.now() - last < 1500) return order
+
+  orderQuerying.add(order.id)
+  orderLastQuery.set(order.id, Date.now())
+  try {
+    const result = await queryPayment(order)
+    if (result?.paid) return settleOrder(order, result)
+    if (Date.now() > new Date(order.expiresAt).getTime()) {
+      const expired = { ...order, status: 'expired' }
+      saveOrder(expired)
+      return expired
+    }
+    const checked = { ...order, lastCheckedAt: new Date().toISOString() }
+    saveOrder(checked)
+    return checked
+  } catch (err) {
+    const checked = {
+      ...order,
+      lastCheckedAt: new Date().toISOString(),
+      lastQueryError: String(err.message || err).slice(0, 200),
+    }
+    saveOrder(checked)
+    return checked
+  } finally {
+    orderQuerying.delete(order.id)
+  }
+}
+
+app.get('/api/payments/status', (_req, res) => {
+  res.json(paymentStatus())
+})
+
+app.post('/api/orders', async (req, res) => {
+  try {
+    const { uid, provider } = req.body || {}
+    const user = getUser(uid)
+    if (!user) return res.status(404).json({ error: '找不到这位访客' })
+
+    const count = Number(req.body?.count)
+    if (!Number.isSafeInteger(count) || count <= 0 || count > 99999) {
+      return res.status(400).json({ error: '香火数量需为大于 0 的整数' })
+    }
+    if (!['alipay', 'wechat', 'mock'].includes(provider)) {
+      return res.status(400).json({ error: '请选择支付方式' })
+    }
+    if (provider === 'mock' && !mockEnabled) {
+      return res.status(400).json({ error: '当前未开启测试支付' })
+    }
+    if (provider === 'alipay' && !alipayReady) {
+      return res.status(400).json({ error: '支付宝商户参数尚未配置' })
+    }
+    if (provider === 'wechat' && !wechatReady) {
+      return res.status(400).json({ error: '微信支付商户参数尚未配置' })
+    }
+
+    const last = lastOrderAt.get(uid) || 0
+    if (Date.now() - last < 1200) {
+      return res.status(429).json({ error: '刚刚生成过订单，请稍候再试' })
+    }
+    lastOrderAt.set(uid, Date.now())
+
+    const order = {
+      id: `XT${crypto.randomBytes(15).toString('hex')}`,
+      uid,
+      provider,
+      count,
+      amountFen: count * INCENSE_PRICE_FEN,
+      status: 'pending',
+      mode: provider === 'mock' ? 'mock' : 'real',
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 30 * 60 * 1000).toISOString(),
+    }
+
+    try {
+      const payment = await createPayment(order)
+      if (payment.qrCode) {
+        order.qrCode = payment.qrCode
+        order.qrImage = await makeQrImage(payment.qrCode)
+      }
+      saveOrder(order)
+      return res.json({ order: publicOrder(order), payment: paymentStatus() })
+    } catch (err) {
+      const failed = {
+        ...order,
+        status: 'failed',
+        error: String(err.message || err).slice(0, 200),
+      }
+      saveOrder(failed)
+      return res.status(502).json({
+        error: `下单失败：${String(err.message || err).slice(0, 160)}`,
+      })
+    }
+  } catch (err) {
+    res.status(500).json({ error: String(err.message || err) })
+  }
+})
+
+app.get('/api/orders/:id', async (req, res) => {
+  try {
+    const order = getOrder(req.params.id)
+    if (!order) return res.status(404).json({ error: '找不到这笔香火订单' })
+    if (req.query.uid !== order.uid) return res.status(403).json({ error: '无权查看这笔订单' })
+
+    let current = order
+    if (current.status === 'pending') {
+      if (Date.now() > new Date(current.expiresAt).getTime()) {
+        current = { ...current, status: 'expired' }
+        saveOrder(current)
+      } else {
+        current = await refreshOrder(current)
+      }
+    }
+    const user = getUser(current.uid)
+    res.json({
+      order: publicOrder(current),
+      incense: user?.incense || 0,
+      payment: paymentStatus(),
+    })
+  } catch (err) {
+    res.status(500).json({ error: String(err.message || err) })
+  }
+})
+
+app.post('/api/orders/:id/mock-pay', (req, res) => {
+  try {
+    if (!mockEnabled) return res.status(403).json({ error: '当前未开启测试支付' })
+    const order = getOrder(req.params.id)
+    if (!order) return res.status(404).json({ error: '找不到这笔香火订单' })
+    if (req.body?.uid !== order.uid) return res.status(403).json({ error: '无权操作这笔订单' })
+    if (order.mode !== 'mock') return res.status(403).json({ error: '这不是测试订单' })
+    if (order.status === 'paid') {
+      const user = getUser(order.uid)
+      return res.json({ order: publicOrder(order), incense: user?.incense || 0 })
+    }
+    if (order.status === 'expired' || Date.now() > new Date(order.expiresAt).getTime()) {
+      return res.status(400).json({ error: '订单已过期，请重新生成' })
+    }
+    const paid = settleOrder(order, {
+      amountFen: order.amountFen,
+      transactionId: `MOCK-${Date.now()}`,
+    })
+    const user = getUser(paid.uid)
+    res.json({ order: publicOrder(paid), incense: user?.incense || 0 })
+  } catch (err) {
+    res.status(500).json({ error: String(err.message || err) })
+  }
+})
+
+app.post('/api/payments/alipay/notify', (req, res) => {
+  try {
+    const info = verifyAlipayNotify(req.body)
+    if (!info) return res.status(400).type('text/plain').send('failure')
+    const order = getOrder(info.outTradeNo)
+    if (order) settleOrder(order, info)
+    res.type('text/plain').send('success')
+  } catch (err) {
+    console.error('[alipay notify]', err.message)
+    res.status(500).type('text/plain').send('failure')
+  }
+})
+
+app.post('/api/payments/wechat/notify', (req, res) => {
+  try {
+    const rawBody = req.rawBody?.toString('utf8') || JSON.stringify(req.body || {})
+    const info = verifyWechatNotify({ headers: req.headers, rawBody })
+    if (!info) return res.status(401).json({ code: 'FAIL', message: '验签失败' })
+    if (!info.ignored) {
+      const order = getOrder(info.outTradeNo)
+      if (order) settleOrder(order, info)
+    }
+    res.json({ code: 'SUCCESS', message: '成功' })
+  } catch (err) {
+    console.error('[wechat notify]', err.message)
+    res.status(500).json({ code: 'FAIL', message: err.message })
+  }
 })
 
 /* ------------------------------ 实时场景 ------------------------------ */
@@ -547,6 +831,7 @@ io.on('connection', (socket) => {
       self: { id: uid, name: user.name, avatar: user.avatar },
       agents: agentSummary(),
       llm: llmInfo,
+      incense: user.incense || 0,
     })
     const found = findActiveByUid(uid)
     if (found) {
